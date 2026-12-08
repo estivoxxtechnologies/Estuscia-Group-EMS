@@ -16,7 +16,6 @@ import {
   Loader2,
   LockKeyhole,
   Mail,
-  Plus,
   Search,
   ShieldCheck,
   UserPlus,
@@ -34,9 +33,11 @@ import {
 
 import {
   getCompanyAdmins,
-  createCompanyAdmin,
   CompanyAdmin,
-  CreateCompanyAdminRequest,
+  startCompanyAdminRegistration,
+  verifyCompanyAdminRegistrationOtp,
+  resendCompanyAdminRegistrationOtp,
+  completeCompanyAdminRegistration,
 } from '../api/users';
 
 
@@ -44,10 +45,24 @@ import {
 // FORM
 // ============================================================
 
-const emptyForm: CreateCompanyAdminRequest = {
+type CompanyAdminRegistrationForm = {
+  fullName: string;
+  email: string;
+  employeeCode: string;
+  designation: string;
+  department: string;
+  salaryBase: number;
+  avatarUrl?: string;
+};
+
+interface CompanyAdminRegistrationOtpResponse {
+  pendingRegistrationId: number;
+  message?: string;
+}
+
+const emptyForm: CompanyAdminRegistrationForm = {
   fullName: '',
   email: '',
-  password: '',
   employeeCode: '',
   designation: '',
   department: '',
@@ -120,9 +135,19 @@ export const CompanyAdminManagementView: React.FC = () => {
     useState(false);
 
   const [formData, setFormData] =
-    useState<CreateCompanyAdminRequest>({
+    useState<CompanyAdminRegistrationForm>({
       ...emptyForm,
     });
+
+  const [registrationStep, setRegistrationStep] =
+    useState<'details' | 'otp' | 'password'>('details');
+
+  const [pendingRegistrationId, setPendingRegistrationId] =
+    useState<number | null>(null);
+
+  const [otp, setOtp] = useState('');
+  const [initialPassword, setInitialPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const [submitting, setSubmitting] =
     useState(false);
@@ -351,6 +376,11 @@ export const CompanyAdminManagementView: React.FC = () => {
 
     setFormError('');
     setSuccessMessage('');
+    setRegistrationStep('details');
+    setPendingRegistrationId(null);
+    setOtp('');
+    setInitialPassword('');
+    setConfirmPassword('');
 
     setShowAddModal(true);
   };
@@ -373,6 +403,11 @@ export const CompanyAdminManagementView: React.FC = () => {
 
     setFormError('');
     setSuccessMessage('');
+    setRegistrationStep('details');
+    setPendingRegistrationId(null);
+    setOtp('');
+    setInitialPassword('');
+    setConfirmPassword('');
   };
 
 
@@ -406,83 +441,38 @@ export const CompanyAdminManagementView: React.FC = () => {
 
 
   // ==========================================================
-  // VALIDATE FORM
+  // VALIDATE COMPANY ADMIN DETAILS
   // ==========================================================
 
-  const validateForm =
-    (): string | null => {
-      if (!formData.fullName.trim()) {
-        return 'Full name is required.';
-      }
-
-      if (!formData.email.trim()) {
-        return 'Email is required.';
-      }
-
-      if (!formData.password.trim()) {
-        return 'Password is required.';
-      }
-
-      if (
-        formData.password.length < 6
-      ) {
-        return 'Password must contain at least 6 characters.';
-      }
-
-      if (
-        !formData.employeeCode.trim()
-      ) {
-        return 'Employee code is required.';
-      }
-
-      if (
-        !formData.designation.trim()
-      ) {
-        return 'Designation is required.';
-      }
-
-      if (
-        !formData.department.trim()
-      ) {
-        return 'Department is required.';
-      }
-
-      if (
-        Number.isNaN(
-          formData.salaryBase
-        ) ||
-        formData.salaryBase < 0
-      ) {
-        return 'Salary must be a valid non-negative amount.';
-      }
-
-      return null;
-    };
+  const validateForm = (): string | null => {
+    if (!formData.fullName.trim()) return 'Full name is required.';
+    if (!formData.email.trim()) return 'Email is required.';
+    if (!/^\S+@\S+\.\S+$/.test(formData.email.trim())) return 'Enter a valid email address.';
+    if (!formData.employeeCode.trim()) return 'Employee code is required.';
+    if (!formData.designation.trim()) return 'Designation is required.';
+    if (!formData.department.trim()) return 'Department is required.';
+    if (Number.isNaN(formData.salaryBase) || formData.salaryBase < 0) {
+      return 'Salary must be a valid non-negative amount.';
+    }
+    return null;
+  };
 
 
   // ==========================================================
-  // CREATE COMPANY ADMIN
+  // STEP 1: START COMPANY ADMIN REGISTRATION AND SEND OTP
   // ==========================================================
 
-  const handleCreateAdmin = async (
-    event: React.FormEvent
-  ) => {
+  const handleStartRegistration = async (event: React.FormEvent) => {
     event.preventDefault();
 
     if (!selectedTenant) {
-      setFormError(
-        'No tenant has been selected.'
-      );
+      setFormError('No tenant has been selected.');
       return;
     }
 
-    const validationError =
-      validateForm();
-
+    const validationError = validateForm();
     if (validationError) {
-      setFormError(
-        validationError
-      );
+      setFormError(validationError);
       return;
     }
 
@@ -491,120 +481,192 @@ export const CompanyAdminManagementView: React.FC = () => {
     setSuccessMessage('');
 
     try {
-      const request:
-        CreateCompanyAdminRequest = {
-        fullName:
-          formData.fullName.trim(),
+      const response = await startCompanyAdminRegistration(
+        selectedTenant.id,
+        {
+          fullName: formData.fullName.trim(),
+          email: formData.email.trim(),
+          employeeCode: formData.employeeCode.trim(),
+          designation: formData.designation.trim(),
+          department: formData.department.trim(),
+          salaryBase: Number(formData.salaryBase),
+          avatarUrl: formData.avatarUrl?.trim() || '',
+        }
+      ) as CompanyAdminRegistrationOtpResponse;
 
-        email:
-          formData.email.trim(),
+      if (!response?.pendingRegistrationId) {
+        throw new Error('The server did not return a pending registration ID.');
+      }
 
-        password:
-          formData.password,
-
-        employeeCode:
-          formData.employeeCode.trim(),
-
-        designation:
-          formData.designation.trim(),
-
-        department:
-          formData.department.trim(),
-
-        salaryBase:
-          Number(
-            formData.salaryBase
-          ),
-
-        avatarUrl:
-          formData.avatarUrl
-            ?.trim() || '',
-      };
-
-      const createdAdmin =
-        await createCompanyAdmin(
-          selectedTenant.id,
-          request
-        );
-
-      setAdmins(
-        (previous) => [
-          ...previous,
-          createdAdmin,
-        ]
-      );
-
-      // Update tenant count immediately.
-      setTenants(
-        (previous) =>
-          previous.map(
-            (tenant) =>
-              tenant.id ===
-              selectedTenant.id
-                ? {
-                    ...tenant,
-                    companyAdminCount:
-                      (tenant.companyAdminCount ??
-                        0) + 1,
-                  }
-                : tenant
-          )
-      );
-
-      setSelectedTenant(
-        (previous) =>
-          previous
-            ? {
-                ...previous,
-                companyAdminCount:
-                  (previous.companyAdminCount ??
-                    0) + 1,
-              }
-            : previous
-      );
-
+      setPendingRegistrationId(response.pendingRegistrationId);
+      setRegistrationStep('otp');
       setSuccessMessage(
-        'Company Admin created successfully.'
+        response.message || `An OTP has been sent to ${formData.email.trim()}.`
+      );
+    } catch (error: any) {
+      console.error('Failed to start Company Admin registration:', error);
+      const responseData = error?.response?.data;
+      const responseMessage = responseData?.message || responseData?.title ||
+        (typeof responseData === 'string' ? responseData : null);
+      setFormError(
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : error?.message || 'Failed to send the verification OTP.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+
+  // ==========================================================
+  // STEP 2: VERIFY OTP
+  // ==========================================================
+
+  const handleVerifyOtp = async (event: React.FormEvent) => {
+    event.preventDefault();
+
+    if (!pendingRegistrationId) {
+      setFormError('Registration session is missing. Please start again.');
+      return;
+    }
+
+    if (!/^\d{6}$/.test(otp.trim())) {
+      setFormError('Enter the 6-digit OTP sent to the Company Admin email.');
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError('');
+    setSuccessMessage('');
+
+    try {
+      await verifyCompanyAdminRegistrationOtp(
+        pendingRegistrationId,
+        otp.trim()
+      );
+      setRegistrationStep('password');
+      setSuccessMessage('Email verified. Set the initial password to create the account.');
+    } catch (error: any) {
+      console.error('Company Admin OTP verification failed:', error);
+      const responseData = error?.response?.data;
+      const responseMessage = responseData?.message || responseData?.title ||
+        (typeof responseData === 'string' ? responseData : null);
+      setFormError(
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : error?.message || 'OTP verification failed.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+
+  // ==========================================================
+  // RESEND OTP
+  // ==========================================================
+
+  const handleResendOtp = async () => {
+    if (!pendingRegistrationId) {
+      setFormError('Registration session is missing. Please start again.');
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError('');
+    setSuccessMessage('');
+
+    try {
+      const response = await resendCompanyAdminRegistrationOtp(
+        pendingRegistrationId
+      ) as Partial<CompanyAdminRegistrationOtpResponse>;
+      setOtp('');
+      setSuccessMessage(response?.message || 'A new verification OTP has been sent.');
+    } catch (error: any) {
+      console.error('Failed to resend Company Admin OTP:', error);
+      const responseData = error?.response?.data;
+      const responseMessage = responseData?.message || responseData?.title ||
+        (typeof responseData === 'string' ? responseData : null);
+      setFormError(
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : error?.message || 'Failed to resend OTP. Please try again later.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+
+  // ==========================================================
+  // STEP 3: SET PASSWORD AND COMPLETE REGISTRATION
+  // ==========================================================
+
+  const handleCompleteRegistration = async (event: React.FormEvent) => {
+    event.preventDefault();
+
+    if (!pendingRegistrationId) {
+      setFormError('Registration session is missing. Please start again.');
+      return;
+    }
+
+    if (initialPassword.length < 6) {
+      setFormError('Password must contain at least 6 characters.');
+      return;
+    }
+
+    if (initialPassword !== confirmPassword) {
+      setFormError('Password and confirmation do not match.');
+      return;
+    }
+
+    setSubmitting(true);
+    setFormError('');
+    setSuccessMessage('');
+
+    try {
+      const createdAdmin = await completeCompanyAdminRegistration(
+        pendingRegistrationId,
+        {
+          password: initialPassword,
+          confirmPassword,
+        }
       );
 
-      // Close after successful creation.
+      setAdmins((previous) => [...previous, createdAdmin]);
+
+      setTenants((previous) => previous.map((tenant) =>
+        tenant.id === selectedTenant?.id
+          ? { ...tenant, companyAdminCount: (tenant.companyAdminCount ?? 0) + 1 }
+          : tenant
+      ));
+
+      setSelectedTenant((previous) => previous
+        ? { ...previous, companyAdminCount: (previous.companyAdminCount ?? 0) + 1 }
+        : previous
+      );
+
+      setSuccessMessage('Company Admin created successfully.');
       window.setTimeout(() => {
         setShowAddModal(false);
-
-        setFormData({
-          ...emptyForm,
-        });
-
+        setFormData({ ...emptyForm });
+        setRegistrationStep('details');
+        setPendingRegistrationId(null);
+        setOtp('');
+        setInitialPassword('');
+        setConfirmPassword('');
         setSuccessMessage('');
       }, 900);
     } catch (error: any) {
-      console.error(
-        'Failed to create Company Admin:',
-        error
-      );
-
-      const responseData =
-        error?.response?.data;
-
-      const responseMessage =
-        responseData?.message ||
-        responseData?.title ||
-        (
-          typeof responseData ===
-          'string'
-            ? responseData
-            : null
-        );
-
-      const errorMessage =
-        typeof responseMessage ===
-        'string'
-          ? responseMessage
-          : error?.message;
-
+      console.error('Failed to complete Company Admin registration:', error);
+      const responseData = error?.response?.data;
+      const responseMessage = responseData?.message || responseData?.title ||
+        (typeof responseData === 'string' ? responseData : null);
       setFormError(
-        errorMessage ||
-          'Failed to create Company Admin.'
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : error?.message || 'Failed to create Company Admin.'
       );
     } finally {
       setSubmitting(false);
@@ -1205,11 +1267,21 @@ export const CompanyAdminManagementView: React.FC = () => {
           <AddCompanyAdminModal
             tenant={selectedTenant}
             formData={formData}
+            step={registrationStep}
+            otp={otp}
+            initialPassword={initialPassword}
+            confirmPassword={confirmPassword}
             submitting={submitting}
             formError={formError}
             successMessage={successMessage}
             onChange={handleChange}
-            onSubmit={handleCreateAdmin}
+            onOtpChange={setOtp}
+            onPasswordChange={setInitialPassword}
+            onConfirmPasswordChange={setConfirmPassword}
+            onStart={handleStartRegistration}
+            onVerify={handleVerifyOtp}
+            onResend={handleResendOtp}
+            onComplete={handleCompleteRegistration}
             onClose={closeAddModal}
           />
         )}
@@ -1724,11 +1796,21 @@ export const CompanyAdminManagementView: React.FC = () => {
           <AddCompanyAdminModal
             tenant={selectedTenant}
             formData={formData}
+            step={registrationStep}
+            otp={otp}
+            initialPassword={initialPassword}
+            confirmPassword={confirmPassword}
             submitting={submitting}
             formError={formError}
             successMessage={successMessage}
             onChange={handleChange}
-            onSubmit={handleCreateAdmin}
+            onOtpChange={setOtp}
+            onPasswordChange={setInitialPassword}
+            onConfirmPasswordChange={setConfirmPassword}
+            onStart={handleStartRegistration}
+            onVerify={handleVerifyOtp}
+            onResend={handleResendOtp}
+            onComplete={handleCompleteRegistration}
             onClose={closeAddModal}
           />
         )}
@@ -1739,656 +1821,212 @@ export const CompanyAdminManagementView: React.FC = () => {
 
 
 // ============================================================
-// ADD COMPANY ADMIN MODAL
+// ADD COMPANY ADMIN MODAL - DETAILS / OTP / PASSWORD
 // ============================================================
 
 interface AddCompanyAdminModalProps {
   tenant: BackendTenant;
-  formData: CreateCompanyAdminRequest;
+  formData: CompanyAdminRegistrationForm;
+  step: 'details' | 'otp' | 'password';
+  otp: string;
+  initialPassword: string;
+  confirmPassword: string;
   submitting: boolean;
   formError: string;
   successMessage: string;
-
-  onChange: (
-    event: React.ChangeEvent<HTMLInputElement>
-  ) => void;
-
-  onSubmit: (
-    event: React.FormEvent
-  ) => void;
-
+  onChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
+  onOtpChange: (value: string) => void;
+  onPasswordChange: (value: string) => void;
+  onConfirmPasswordChange: (value: string) => void;
+  onStart: (event: React.FormEvent) => void;
+  onVerify: (event: React.FormEvent) => void;
+  onResend: () => void;
+  onComplete: (event: React.FormEvent) => void;
   onClose: () => void;
 }
 
-const AddCompanyAdminModal: React.FC<
-  AddCompanyAdminModalProps
-> = ({
+const AddCompanyAdminModal: React.FC<AddCompanyAdminModalProps> = ({
   tenant,
   formData,
+  step,
+  otp,
+  initialPassword,
+  confirmPassword,
   submitting,
   formError,
   successMessage,
   onChange,
-  onSubmit,
+  onOtpChange,
+  onPasswordChange,
+  onConfirmPasswordChange,
+  onStart,
+  onVerify,
+  onResend,
+  onComplete,
   onClose,
 }) => {
+  const isDetailsStep = step === 'details';
+  const isOtpStep = step === 'otp';
+  const activeSubmit = isDetailsStep ? onStart : isOtpStep ? onVerify : onComplete;
+
+  const inputClass = `w-full rounded-xl border border-[#2d2770] bg-[#0e0b2e] px-4 py-3 text-sm text-white outline-none placeholder:text-slate-600 focus:border-[#6C4AFF] disabled:opacity-50`;
+  const labelClass = 'mb-2 block text-xs font-medium text-slate-400';
+
   return (
-    <div
-      className="
-        fixed inset-0 z-50
-        flex items-center
-        justify-center
-        bg-black/70
-        p-4
-        backdrop-blur-sm
-      "
-    >
-
-      <div
-        className="
-          max-h-[92vh]
-          w-full max-w-2xl
-          overflow-y-auto
-          rounded-2xl
-          border border-[#2d2770]
-          bg-[#09071e]
-          shadow-2xl
-        "
-      >
-
-        {/* HEADER */}
-
-        <div
-          className="
-            sticky top-0 z-10
-            flex items-start
-            justify-between
-            border-b border-[#2d2770]
-            bg-[#09071e]
-            px-6 py-5
-          "
-        >
-
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#2d2770] bg-[#09071e] shadow-2xl">
+        <div className="sticky top-0 z-10 flex items-start justify-between border-b border-[#2d2770] bg-[#09071e] px-6 py-5">
           <div>
-
             <div className="flex items-center gap-2">
-
-              <ShieldCheck
-                size={18}
-                className="text-[#A78BFA]"
-              />
-
-              <h2 className="text-lg font-semibold text-white">
-                Add Company Admin
-              </h2>
-
+              <ShieldCheck size={18} className="text-[#A78BFA]" />
+              <h2 className="text-lg font-semibold text-white">Add Company Admin</h2>
             </div>
-
             <p className="mt-2 text-xs text-slate-500">
-              Tenant:{' '}
-              <span className="font-medium text-[#A78BFA]">
-                {tenant.name}
-              </span>
+              Tenant: <span className="font-medium text-[#A78BFA]">{tenant.name}</span>
             </p>
-
-            <p className="mt-1 text-[11px] text-slate-600">
-              Company Admin is tenant-level and
-              does not require a branch.
-            </p>
-
+            <p className="mt-1 text-[11px] text-slate-600">Company Admin is tenant-level and does not require a branch.</p>
           </div>
-
-
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={submitting}
-            className="
-              rounded-lg
-              p-2
-              text-slate-400
-              hover:bg-white/5
-              hover:text-white
-              disabled:opacity-50
-            "
-          >
+          <button type="button" onClick={onClose} disabled={submitting} className="rounded-lg p-2 text-slate-400 hover:bg-white/5 hover:text-white disabled:opacity-50">
             <X size={20} />
           </button>
-
         </div>
 
-
-        {/* FORM */}
-
-        <form
-          onSubmit={onSubmit}
-          className="space-y-5 p-6"
-        >
-
-          {/* ERROR */}
+        <div className="space-y-5 p-6">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { id: 'details', label: '1. Details' },
+              { id: 'otp', label: '2. Verify email' },
+              { id: 'password', label: '3. Set password' },
+            ].map((item) => (
+              <div key={item.id} className={`rounded-lg border px-2 py-2 text-center text-[10px] sm:text-xs ${step === item.id ? 'border-[#6C4AFF] bg-[#5C3FE0]/20 text-white' : 'border-[#2d2770] bg-[#0e0b2e] text-slate-500'}`}>
+                {item.label}
+              </div>
+            ))}
+          </div>
 
           {formError && (
-            <div
-              className="
-                flex items-start gap-3
-                rounded-xl
-                border border-red-500/30
-                bg-red-500/10
-                p-4
-                text-sm text-red-300
-              "
-            >
-              <AlertCircle
-                size={18}
-                className="mt-0.5 shrink-0"
-              />
-
-              <span>
-                {formError}
-              </span>
+            <div className="flex items-start gap-3 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-300">
+              <AlertCircle size={18} className="mt-0.5 shrink-0" />
+              <span>{formError}</span>
             </div>
           )}
-
-
-          {/* SUCCESS */}
 
           {successMessage && (
-            <div
-              className="
-                flex items-center gap-3
-                rounded-xl
-                border border-emerald-500/30
-                bg-emerald-500/10
-                p-4
-                text-sm text-emerald-300
-              "
-            >
-              <CheckCircle2 size={18} />
-
-              {successMessage}
+            <div className="flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-300">
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0" />
+              <span>{successMessage}</span>
             </div>
           )}
 
-
-          {/* TENANT */}
-
-          <div
-            className="
-              rounded-xl
-              border border-[#2d2770]
-              bg-[#0e0b2e]
-              p-4
-            "
-          >
-
-            <div className="flex items-center gap-3">
-
-              <div
-                className="
-                  flex h-9 w-9
-                  items-center
-                  justify-center
-                  rounded-lg
-                  bg-[#5C3FE0]/20
-                "
-              >
-                <Building2
-                  size={17}
-                  className="text-[#A78BFA]"
-                />
-              </div>
-
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-slate-600">
-                  Selected Tenant
-                </p>
-
-                <p className="mt-0.5 text-sm font-semibold text-white">
-                  {tenant.name}
-                </p>
-
-                <p className="mt-0.5 text-[10px] text-slate-500">
-                  {tenant.code}
-                </p>
-              </div>
-
-            </div>
-
-          </div>
-
-
-          {/* BASIC INFORMATION */}
-
-          <div>
-
-            <div className="mb-3 flex items-center gap-2">
-
-              <Users
-                size={15}
-                className="text-[#A78BFA]"
-              />
-
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Basic Information
-              </h3>
-
-            </div>
-
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-
-              {/* FULL NAME */}
-
-              <div className="md:col-span-2">
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Full Name
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="text"
-                  name="fullName"
-                  value={formData.fullName}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="Enter full name"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* EMAIL */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Email
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="email"
-                  name="email"
-                  value={formData.email}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="admin@company.com"
-                  autoComplete="off"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* PASSWORD */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Password
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="password"
-                  name="password"
-                  value={formData.password}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="Minimum 6 characters"
-                  autoComplete="new-password"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* EMPLOYEE CODE */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Employee Code
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="text"
-                  name="employeeCode"
-                  value={formData.employeeCode}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="CA-001-001"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* DESIGNATION */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Designation
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="text"
-                  name="designation"
-                  value={formData.designation}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="Company Administrator"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* DEPARTMENT */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Department
-                  <span className="text-red-400">
-                    {' '}*
-                  </span>
-                </label>
-
-                <input
-                  type="text"
-                  name="department"
-                  value={formData.department}
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="Management"
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-
-              {/* SALARY */}
-
-              <div>
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Salary Base
-                </label>
-
-                <div className="relative">
-
-                  <Banknote
-                    size={15}
-                    className="
-                      absolute
-                      left-4
-                      top-1/2
-                      -translate-y-1/2
-                      text-slate-600
-                    "
-                  />
-
-                  <input
-                    type="number"
-                    name="salaryBase"
-                    value={formData.salaryBase}
-                    onChange={onChange}
-                    disabled={submitting}
-                    min="0"
-                    step="0.01"
-                    className="
-                      w-full
-                      rounded-xl
-                      border border-[#2d2770]
-                      bg-[#0e0b2e]
-                      py-3 pl-10 pr-4
-                      text-sm text-white
-                      outline-none
-                      focus:border-[#6C4AFF]
-                      disabled:opacity-50
-                    "
-                  />
-
-                </div>
-
-              </div>
-
-
-              {/* AVATAR */}
-
-              <div className="md:col-span-2">
-
-                <label className="mb-2 block text-xs font-medium text-slate-400">
-                  Avatar URL
-                </label>
-
-                <input
-                  type="url"
-                  name="avatarUrl"
-                  value={
-                    formData.avatarUrl || ''
-                  }
-                  onChange={onChange}
-                  disabled={submitting}
-                  placeholder="https://..."
-                  className="
-                    w-full
-                    rounded-xl
-                    border border-[#2d2770]
-                    bg-[#0e0b2e]
-                    px-4 py-3
-                    text-sm text-white
-                    outline-none
-                    placeholder:text-slate-600
-                    focus:border-[#6C4AFF]
-                    disabled:opacity-50
-                  "
-                />
-
-              </div>
-
-            </div>
-
-          </div>
-
-
-          {/* TENANT LEVEL NOTICE */}
-
-          <div
-            className="
-              flex items-start gap-3
-              rounded-xl
-              border border-[#3b3280]
-              bg-[#17123d]/50
-              p-4
-            "
-          >
-
-            <LockKeyhole
-              size={17}
-              className="mt-0.5 shrink-0 text-[#A78BFA]"
-            />
-
+          <div className="flex items-center gap-3 rounded-xl border border-[#2d2770] bg-[#0e0b2e] p-4">
+            <Building2 size={19} className="text-[#A78BFA]" />
             <div>
-
-              <p className="text-xs font-semibold text-white">
-                Tenant-level administrator
-              </p>
-
-              <p className="mt-1 text-[11px] leading-5 text-slate-500">
-                This Company Admin will manage
-                the complete tenant and all of
-                its branches. No branch assignment
-                is required.
-              </p>
-
+              <p className="text-[10px] uppercase tracking-wider text-slate-600">Selected Tenant</p>
+              <p className="mt-0.5 text-sm font-semibold text-white">{tenant.name}</p>
+              <p className="mt-0.5 font-mono text-[10px] text-slate-500">{tenant.code}</p>
             </div>
-
           </div>
 
+          {isDetailsStep && (
+            <form id="company-admin-details-form" onSubmit={activeSubmit} className="space-y-5">
+              <div>
+                <div className="mb-3 flex items-center gap-2">
+                  <Users size={15} className="text-[#A78BFA]" />
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Basic Information</h3>
+                </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <div className="md:col-span-2">
+                    <label className={labelClass}>Full Name *</label>
+                    <input type="text" name="fullName" value={formData.fullName} onChange={onChange} disabled={submitting} placeholder="Enter full name" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Email *</label>
+                    <input type="email" name="email" value={formData.email} onChange={onChange} disabled={submitting} placeholder="admin@company.com" autoComplete="off" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Employee Code *</label>
+                    <input type="text" name="employeeCode" value={formData.employeeCode} onChange={onChange} disabled={submitting} placeholder="CA-001-001" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Designation *</label>
+                    <input type="text" name="designation" value={formData.designation} onChange={onChange} disabled={submitting} placeholder="Company Administrator" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Department *</label>
+                    <input type="text" name="department" value={formData.department} onChange={onChange} disabled={submitting} placeholder="Management" className={inputClass} />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Salary Base</label>
+                    <div className="relative">
+                      <Banknote size={15} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-600" />
+                      <input type="number" name="salaryBase" value={formData.salaryBase} onChange={onChange} disabled={submitting} min="0" step="0.01" className={`${inputClass} pl-10`} />
+                    </div>
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className={labelClass}>Avatar URL</label>
+                    <input type="url" name="avatarUrl" value={formData.avatarUrl || ''} onChange={onChange} disabled={submitting} placeholder="https://..." className={inputClass} />
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-start gap-3 rounded-xl border border-[#3b3280] bg-[#17123d]/50 p-4">
+                <LockKeyhole size={17} className="mt-0.5 shrink-0 text-[#A78BFA]" />
+                <div>
+                  <p className="text-xs font-semibold text-white">Email verification required</p>
+                  <p className="mt-1 text-[11px] leading-5 text-slate-500">An OTP will be sent to this email address. The account will not be created until the OTP is verified and an initial password is set.</p>
+                </div>
+              </div>
+            </form>
+          )}
 
-          {/* ACTIONS */}
+          {isOtpStep && (
+            <form id="company-admin-otp-form" onSubmit={activeSubmit} className="space-y-4">
+              <div className="rounded-xl border border-[#2d2770] bg-[#0e0b2e] p-5 text-center">
+                <Mail size={26} className="mx-auto mb-3 text-[#A78BFA]" />
+                <h3 className="text-sm font-semibold text-white">Verify Company Admin email</h3>
+                <p className="mt-2 text-xs text-slate-400">Enter the 6-digit OTP sent to</p>
+                <p className="mt-1 break-all text-sm font-medium text-[#A78BFA]">{formData.email}</p>
+              </div>
+              <div>
+                <label className={labelClass}>6-digit OTP</label>
+                <input type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={(event) => onOtpChange(event.target.value.replace(/\D/g, '').slice(0, 6))} disabled={submitting} placeholder="000000" className={`${inputClass} text-center text-xl tracking-[0.5em]`} />
+                <p className="mt-2 text-[10px] text-slate-500">The verification code expires after 5 minutes.</p>
+              </div>
+            </form>
+          )}
 
-          <div
-            className="
-              flex
-              flex-col-reverse
-              gap-3
-              border-t
-              border-[#2d2770]
-              pt-5
-              sm:flex-row
-              sm:justify-end
-            "
-          >
+          {step === 'password' && (
+            <form id="company-admin-password-form" onSubmit={activeSubmit} className="space-y-4">
+              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                <div className="flex items-center gap-2 text-emerald-300">
+                  <CheckCircle2 size={17} />
+                  <p className="text-sm font-semibold">Email verified</p>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">Set the initial password for {formData.fullName}.</p>
+              </div>
+              <div>
+                <label className={labelClass}>Initial Password *</label>
+                <input type="password" value={initialPassword} onChange={(event) => onPasswordChange(event.target.value)} disabled={submitting} autoComplete="new-password" placeholder="Minimum 6 characters" className={inputClass} />
+              </div>
+              <div>
+                <label className={labelClass}>Confirm Password *</label>
+                <input type="password" value={confirmPassword} onChange={(event) => onConfirmPasswordChange(event.target.value)} disabled={submitting} autoComplete="new-password" placeholder="Re-enter password" className={inputClass} />
+              </div>
+            </form>
+          )}
 
-            <button
-              type="button"
-              onClick={onClose}
-              disabled={submitting}
-              className="
-                rounded-xl
-                border border-[#2d2770]
-                px-5 py-2.5
-                text-sm
-                font-medium
-                text-slate-300
-                hover:bg-white/5
-                hover:text-white
-                disabled:opacity-50
-              "
-            >
-              Cancel
-            </button>
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="
-                inline-flex
-                items-center
-                justify-center
-                gap-2
-                rounded-xl
-                bg-[#5C3FE0]
-                px-5 py-2.5
-                text-sm
-                font-semibold
-                text-white
-                shadow-lg
-                shadow-[#5C3FE0]/20
-                hover:bg-[#6d51ec]
-                disabled:opacity-50
-              "
-            >
-
-              {submitting ? (
-                <>
-                  <Loader2
-                    size={16}
-                    className="animate-spin"
-                  />
-
-                  Creating...
-                </>
-              ) : (
-                <>
-                  <UserPlus size={16} />
-
-                  Create Company Admin
-                </>
+          <div className="flex flex-col-reverse gap-3 border-t border-[#2d2770] pt-5 sm:flex-row sm:justify-between">
+            <button type="button" onClick={onClose} disabled={submitting} className="rounded-xl border border-[#2d2770] px-5 py-2.5 text-sm font-medium text-slate-300 hover:bg-white/5 hover:text-white disabled:opacity-50">Cancel</button>
+            <div className="flex flex-col-reverse gap-3 sm:flex-row">
+              {isOtpStep && (
+                <button type="button" onClick={onResend} disabled={submitting} className="rounded-xl border border-[#3b3280] px-5 py-2.5 text-sm font-medium text-[#A78BFA] hover:bg-[#5C3FE0]/10 disabled:opacity-50">Resend OTP</button>
               )}
-
-            </button>
-
+              <button type="submit" form={isDetailsStep ? 'company-admin-details-form' : isOtpStep ? 'company-admin-otp-form' : 'company-admin-password-form'} disabled={submitting} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#5C3FE0] px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-[#5C3FE0]/20 hover:bg-[#6d51ec] disabled:opacity-50">
+                {submitting ? <><Loader2 size={16} className="animate-spin" /> Processing...</> : isDetailsStep ? <><Mail size={16} /> Send OTP</> : isOtpStep ? <><ShieldCheck size={16} /> Verify OTP</> : <><UserPlus size={16} /> Create Company Admin</>}
+              </button>
+            </div>
           </div>
-
-        </form>
-
+        </div>
       </div>
-
     </div>
   );
 };
