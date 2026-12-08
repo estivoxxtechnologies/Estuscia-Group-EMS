@@ -5,6 +5,8 @@ import {
   RefreshCw,
   AlertCircle,
   Users,
+  CalendarDays,
+  Upload,
 } from 'lucide-react';
 
 import { useApp } from '../context/AppContext';
@@ -282,29 +284,25 @@ export const AttendanceView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() =>
-                setActiveSubTab('records')
-              }
+              onClick={() => setActiveSubTab('records')}
               className={`px-4 py-2 rounded-xl font-bold transition-colors flex items-center gap-2 ${activeSubTab === 'records'
-                ? 'bg-[#5C3FE0] text-white'
-                : 'text-slate-400 hover:text-white hover:bg-[#120e38]'
+                  ? 'bg-[#5C3FE0] text-white'
+                  : 'text-slate-400 hover:text-white hover:bg-[#120e38]'
                 }`}
             >
               <Users className="w-3.5 h-3.5" />
-
               Attendance Records
             </button>
 
             <button
               type="button"
-              onClick={() =>
-                setActiveSubTab('leaves')
-              }
-              className={`px-4 py-2 rounded-xl font-bold transition-colors ${activeSubTab === 'leaves'
-                ? 'bg-[#5C3FE0] text-white'
-                : 'text-slate-400 hover:text-white hover:bg-[#120e38]'
+              onClick={() => setActiveSubTab('leaves')}
+              className={`px-4 py-2 rounded-xl font-bold transition-colors flex items-center gap-2 ${activeSubTab === 'leaves'
+                  ? 'bg-[#5C3FE0] text-white'
+                  : 'text-slate-400 hover:text-white hover:bg-[#120e38]'
                 }`}
             >
+              <CalendarDays className="w-3.5 h-3.5" />
               Leave Management
             </button>
 
@@ -312,11 +310,12 @@ export const AttendanceView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setActiveSubTab('batches')}
-                className={`px-4 py-2 rounded-xl font-bold transition-colors ${activeSubTab === 'batches'
+                className={`px-4 py-2 rounded-xl font-bold transition-colors flex items-center gap-2 ${activeSubTab === 'batches'
                     ? 'bg-[#5C3FE0] text-white'
                     : 'text-slate-400 hover:text-white hover:bg-[#120e38]'
                   }`}
               >
+                <Upload className="w-3.5 h-3.5" />
                 Batch Upload
               </button>
             )}
